@@ -1560,10 +1560,26 @@ def zip_local_name(z, info):
 # PEANUTS end
 
 
+# PEANUTS begin: Saber Interactive's .pak (SnowRunner, 0100FBD013AB6000)
+def padded_zip_member(z, info):
+    """A stored member whose packed size is a little larger than its file size: Saber's .pak pads each member's data (1-15 bytes seen).
+    → its first file_size bytes when their CRC is the directory's, else None (another layout, such as Star Fox's LZ4 chunks)"""
+    if info.compress_size <= info.file_size: return None
+    z.fp.seek(info.header_offset); h = z.fp.read(30)
+    if h[:4] != ZIP: return None
+    nlen, xlen = struct.unpack_from('<HH', h, 26)
+    z.fp.seek(info.header_offset + 30 + nlen + xlen); d = z.fp.read(info.file_size)
+    return d if len(d) == info.file_size and zlib.crc32(d) & 0xFFFFFFFF == info.CRC else None
+# PEANUTS end
+
+
 def zip_member(z, name):
     """A zip member's data: zipfile's, or viper_zip_member's for a member the directory calls stored at another size than its file size (Star Fox)"""
     info = z.getinfo(name)
-    if info.compress_type == 0 and info.compress_size != info.file_size: return viper_zip_member(z, info)
+    if info.compress_type == 0 and info.compress_size != info.file_size:
+        d = padded_zip_member(z, info)   # PEANUTS: Saber's .pak (SnowRunner): stored data, then padding
+        if d is not None: return d
+        return viper_zip_member(z, info)
     # PEANUTS begin: retry with the verified local name; zipfile still checks overlap and CRC.
     import zipfile
     try:
@@ -1618,6 +1634,44 @@ def zip_jobs(files, parts=64):
         if cur: jobs.append((p, r, (ZIP, tuple(cur))))
     return jobs, {p for p, _, _ in zs}
 
+# PEANUTS begin: Saber Interactive's shader caches (.sdc; SnowRunner, 0100FBD013AB6000)
+SABER_ZLIB = (b'\x78\x01', b'\x78\x5e', b'\x78\x9c', b'\x78\xda')
+def saber_sdc_streams(d):
+    """The zlib streams of an .sdc, in file order, inflated and joined: after a header and a table, the file is a run of streams of about 64 KB
+    inflated each (common_nx64_*.sdc), or one stream after a 12-byte header (shadercachenx.sdc, 37.5 MB inflated). A header that does not
+    inflate to the end of a stream of at least 64 bytes is a table byte and is passed over"""
+    out, pos, mv = bytearray(), 0, memoryview(d)
+    while True:
+        i = min((j for j in (d.find(h, pos) for h in SABER_ZLIB) if j >= 0), default=-1)
+        if i < 0: return bytes(out)
+        o = zlib.decompressobj()
+        try: u = o.decompress(mv[i:])
+        except zlib.error: pos = i + 1; continue
+        if not o.eof or len(u) < 64: pos = i + 1; continue
+        out += u; pos = len(d) - len(o.unused_data)
+
+def saber_sdc_shaders(d, label):
+    """Plain NVN shaders in an .sdc's inflated streams: each control section (length at +0x20, code length at +0x704) with the code area
+    after it, else the one before it, whichever check() accepts"""
+    u, out = saber_sdc_streams(d), []
+    for m in re.finditer(re.escape(CTL_MAGIC), u):
+        c = m.start()
+        if c + 0x708 > len(u): continue
+        nctl, ncode = struct.unpack_from('<I', u, c + 0x20)[0], struct.unpack_from('<I', u, c + 0x704)[0]
+        if not 0x760 <= nctl <= 0x4000 or nctl & 3 or not 0x34 <= ncode <= 1 << 24 or c + nctl > len(u): continue
+        ctl, hit = u[c:c + nctl], None
+        for mg in (GFX_MAGIC, CS_MAGIC):
+            for g in (u.find(mg, c + nctl, c + nctl + 0x400), u.rfind(mg, max(0, c - ncode - 0x400), c)):
+                if g < 0 or g + ncode > len(u) or (g < c and g + ncode > c): continue
+                code = u[g:g + ncode]
+                st = 'cs' if mg == CS_MAGIC else sph_stage(code)
+                if st and not check(label, st, ctl, code): hit = (st, code); break
+            if hit: break
+        if hit: out.append((f'{label}#SDC@{c:#x}', hit[0], ctl, hit[1]))
+    print(f'{label}: {len(out)} shaders in {len(u)} inflated bytes', flush=True)
+    return out
+# PEANUTS end
+
 def zip_shaders(path, rel, names, out):
     """A range of zip members (zip_jobs), each inflated and scanned like a loose file: scan_blob, then whole GLSLC outputs (Portal's .nvsb files: a 0x60-byte 'NVSB' header, then one
     GLSLC output of a vertex and a pixel shader)"""
@@ -1625,6 +1679,7 @@ def zip_shaders(path, rel, names, out):
     with open(path, 'rb') as source, zipfile.ZipFile(source) as z:
         for nm in names:
             d = zip_member(z, nm); n = len(out)
+            if nm.lower().endswith('.sdc'): out += saber_sdc_shaders(d, f'/{rel}/{nm}'); continue   # PEANUTS: Saber's shader caches (SnowRunner)
             scan_blob(d, f'/{rel}/{nm}', out)
             if len(out) == n and d[:4] != b'MSHD' and b'\x91\x68\x86\x19' in d: out += glslc_shaders(d, f'/{rel}/{nm}', need=False)
 
