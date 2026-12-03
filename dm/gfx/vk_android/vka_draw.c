@@ -2243,6 +2243,23 @@ static int depth_writes(const vka_dstate *d) {
     return depth_writes_d(d) || (!d->rast_discard && hs && d->ds.st && (d->st_wmask[0] || d->st_wmask[1]));
 }
 // Log once per fragment shader when a simultaneous depth read+write draw keeps the pass open instead of setting R.dread.
+// PEANUTS begin: the pixel shaders blended with output 1 as the second source, named (the Mac host's DM_NVN_DUAL_WANT): logged once each, and
+// with DM_NVN_DUAL_WANT=<file> appended to that file, one key a line, for the profile's dual_want.tsv
+static void pn_dual_note(uint64_t key) {
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static uint64_t seen[256]; static int n;
+    if (!key) return;
+    pthread_mutex_lock(&mu);
+    int have = 0; for (int i = 0; i < n; i++) have |= seen[i] == key;
+    if (!have && n < 256) {
+        seen[n++] = key;
+        VLOG("dual-source blending wanted by fragment shader %016llx (add its key to the profile's dual_want.tsv; DM_NVN_DUAL_WANT=<file> lists them)", (unsigned long long)key);
+        const char *path = getenv("DM_NVN_DUAL_WANT");
+        FILE *fp = path && *path ? fopen(path, "a") : NULL;
+        if (fp) { fprintf(fp, "%016llx\n", (unsigned long long)key); fclose(fp); }
+    }
+    pthread_mutex_unlock(&mu);
+}
+// PEANUTS end
 static void dloop_keep_note(const vka_shader *fs) {
     static uint64_t seen[16]; static int ns; uint64_t key = fs ? fs->key : 0; int k = 0;
     while (k < ns && seen[k] != key) k++;
@@ -3217,7 +3234,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         if (written && (d->color.blend_en >> i & 1) && att_cls == DMSH_VK_TYPE_FLOAT) {
             blend_st b = adv_blend(d->blend[i]);
             if (variant != DMSH_VK_MOD_DUAL && (is_src1(b.src_rgb) || is_src1(b.dst_rgb) || is_src1(b.src_a) || is_src1(b.dst_a))) {   // no second source: it reads as zero
-                src1_used = 1; b.src_rgb = zero_src1(b.src_rgb); b.dst_rgb = zero_src1(b.dst_rgb); b.src_a = zero_src1(b.src_a); b.dst_a = zero_src1(b.dst_a); }
+                src1_used = 1; pn_dual_note(fs ? fs->key : 0); b.src_rgb = zero_src1(b.src_rgb); b.dst_rgb = zero_src1(b.dst_rgb); b.src_a = zero_src1(b.src_a); b.dst_a = zero_src1(b.dst_a); }
             k.att[i] = (typeof(k.att[i])){1, (uint8_t)bfac(b.src_rgb), (uint8_t)bfac(b.dst_rgb), (uint8_t)bop(b.eq_rgb), (uint8_t)bfac(b.src_a), (uint8_t)bfac(b.dst_a), (uint8_t)bop(b.eq_a), (uint8_t)m};
             // PEANUTS: blending ONE, ZERO with ADD means the source, but on Adreno ZERO times a NaN in the target is NaN, so a NaN once in a target outlives every such
             // copy over it (Ori and the Will of the Wisps' characters on Qualcomm's driver: magenta blocks). Drawn without blending, the target takes the source.
