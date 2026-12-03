@@ -1528,6 +1528,9 @@ NVN(nvnCommandBufferBeginRecording, void, NVNcommandBuffer *c) {
     cmd_t *o = CB(c);
     if (o->recording) LOG("[RED] BeginRecording re-entered");
     o->recording = 2;   // 2: recording, no command yet (cmd_alloc sets begin)
+    // PEANUTS(upstream-candidate): NVN asks the memory callback for control memory when a recording starts without any. SnowRunner (Saber) adds its control
+    // chunks only from that callback and re-adds the first one at each frame's start (main+0x1a76fd0): without this call its list stayed empty and the re-add read address 0
+    if (o->cb && !o->ctl_size) o->cb(c, NVN_COMMAND_BUFFER_MEMORY_EVENT_OUT_OF_CONTROL_MEMORY, 256, o->cb_data);
 }
 NVN(nvnCommandBufferEndRecording, NVNcommandHandle, NVNcommandBuffer *c) {
     cmd_t *o = CB(c);
