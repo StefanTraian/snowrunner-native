@@ -7,12 +7,12 @@ Saber Interactive's Swarm engine, SDK 10.4.1, NVN 53.313. Main build `53531030a4
 
 - **Boots and plays** on a Xiaomi 2510DPC44G (Snapdragon 8 Elite, Adreno 830), Turnip Gen8 V39: in game, driving, a steady 30 fps (1% low 25),
   GPU 4.5 ms a frame.
-- **Open: lighting / reflections drawn in large pixel blocks.** Three pixel shaders of `shadercachenx.sdc` (`88fbe3b453dbfc79`, `d1c80d4bec06881a`,
-  `36c1b3274e71ea88`) need more than `DMSH_VK_STAGE_BINDINGS` (64) set-0 bindings, fail the Vulkan build (`reflection failed: more than 64
-  bindings in one stage`, 4 of 4,957) and are missing from the library: `[RED] vk: shader … (program stage 0) is not in the shader library`,
+- **Open: lighting / reflections drawn in large pixel blocks.** The 4 pixel shaders of `shadercachenx.sdc` that fail the Vulkan build
+  (`reflection failed: more than 64 bindings in one stage`, 4 of 4,957: `88efb0735aa88701`, `88fbe3b453dbfc79`, `d1c80d4bec06881a`,
+  `36c1b3274e71ea88`) need more than `DMSH_VK_STAGE_BINDINGS` (64) set-0 bindings and are missing from the library; all 4 are asked for in game: `[RED] vk: shader … (program stage 0) is not in the shader library`,
   and their draws are skipped. A `DM_NVN_SHDUMP` capture gave the same keys, so the split reads them right; the binding range is the limit.
-- **Open: dual-source blending.** `[RED] vk: a SRC1 blend factor with no dual-source module`: no `dual_want.tsv` yet. The host now names the
-  shaders (`DM_NVN_DUAL_WANT=<file>`, `[vk] dual-source blending wanted by fragment shader …`).
+- **Dual-source blending:** `dual_want.tsv` lists `4dd661976407a6dd`, the one pixel shader the host named (`DM_NVN_DUAL_WANT`) in a run of
+  menu, garage and driving; before it the log said `[RED] vk: a SRC1 blend factor with no dual-source module`.
 - **Open: DLC.** The dump's DLC have title IDs `01003310159F9xxx`, outside this game's range (`0100FBD013AB7xxx`): not linked.
 
 ## Shaders
